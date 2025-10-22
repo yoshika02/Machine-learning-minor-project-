@@ -1,0 +1,67 @@
+import pandas as pd
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+
+# Dummy training to simulate pre-trained models (use your dataset)
+def load_models():
+    data = pd.read_csv("merged_us_mental_health_data.csv").dropna()
+
+    categorical_cols = ["Strata", "Strata Name", "PANEL", "Age_y", "Age_x"]
+    encoders = {col: LabelEncoder().fit(data[col].astype(str)) for col in categorical_cols}
+    for col in categorical_cols:
+        data[col] = encoders[col].transform(data[col].astype(str))
+
+    X = data[["Strata", "Strata Name", "PANEL", "Age_y", "Age_x", "Suicide Death Rate", "Child Health Rate"]]
+    y_class = (data["Percent"] > data["Percent"].median()).astype(int)
+    y_reg = data["Percent"]
+
+    scaler = StandardScaler().fit(X)
+    X_scaled = scaler.transform(X)
+
+    clf = RandomForestClassifier(n_estimators=20, random_state=42)
+    reg = RandomForestRegressor(n_estimators=20, random_state=42)
+
+    clf.fit(X_scaled, y_class)
+    reg.fit(X_scaled, y_reg)
+
+    return clf, reg, encoders, scaler
+
+def predict(input_data, clf, reg, encoders, scaler):
+    # Apply encoding
+    for col in encoders:
+        input_data[col] = encoders[col].transform([input_data[col]])[0]
+
+    # Convert to dataframe
+    X_input = pd.DataFrame([input_data])
+    X_scaled = scaler.transform(X_input)
+
+    class_pred = clf.predict(X_scaled)[0]
+    reg_pred = reg.predict(X_scaled)[0]
+
+    return class_pred, reg_pred
+from flask import Flask, render_template, request
+from model_utils import load_models, predict
+
+app = Flask(__name__)
+clf, reg, encoders, scaler = load_models()
+
+@app.route("/", methods=["GET", "POST"])
+def index():
+    result = None
+    if request.method == "POST":
+        input_data = {
+            "Strata": request.form["Strata"],
+            "Strata Name": request.form["StrataName"],
+            "PANEL": request.form["PANEL"],
+            "Age_y": request.form["AgeY"],
+            "Age_x": request.form["AgeX"],
+            "Suicide Death Rate": float(request.form["SuicideRate"]),
+            "Child Health Rate": float(request.form["ChildHealth"]),
+        }
+        class_pred, reg_pred = predict(input_data, clf, reg, encoders, scaler)
+        result = {
+            "classification": "High Risk" if class_pred == 1 else "Low Risk",
+            "percentage": f"{reg_pred:.2f} %"
+        }
+    return render_template("index.html", result=result)
+
